@@ -1,11 +1,13 @@
 # 🚀 XAMPP Setup Instructions
 
-To run this project on your local computer using XAMPP, follow these steps:
+To run the ParkNova website on your local computer using XAMPP, follow these steps:
 
 ### 1. Copy Files
 
-Copy all files from this project into your XAMPP installation folder:
-`C:\xampp\htdocs\parking_system\`
+Copy the contents of the `Website` folder into a new folder named `ParkNova` inside XAMPP's `htdocs` folder:
+`C:\xampp\htdocs\ParkNova\`
+
+After copying, `index.php` should be at `C:\xampp\htdocs\ParkNova\index.php`.
 
 ### 2. Start XAMPP
 
@@ -17,11 +19,15 @@ Open the **XAMPP Control Panel** and Start:
 ### 3. Create Database
 
 1. Go to `http://localhost/phpmyadmin/`
-2. Click **New** and create a database named `parknova_db`.
-3. Click on the database, then go to the **SQL** tab.
-4. Open the `database.sql` file from this project, copy the code inside, paste it into the phpMyAdmin SQL box, and click **Go**.
+2. Open the **SQL** tab.
+3. Open `Website/database.sql`, copy the code inside, paste it into the SQL box, and click **Go**. The script creates the `parknova_db` database itself.
 
-### 4. Open Application
+### 4. Create the Login Users
+
+`database.sql` creates empty tables, so there are no users yet. Open this page once to add the default users:
+`http://localhost/ParkNova/setup_users.php`
+
+### 5. Open Application
 
 Go to your browser and type:
 `http://localhost/ParkNova/index.php`
@@ -30,8 +36,20 @@ Go to your browser and type:
 
 ### Default Login Credentials:
 
-- **Username:** `admin`
-- **Password:** `admin123`
+`setup_users.php` creates these users:
+
+| Role | Username | Password |
+|---|---|---|
+| Admin | `admin` | `admin` |
+| Manager | `manager` | `manager` |
+| Staff | `staff` | `staff` |
+| Customer | `cust` | `cust` |
+
+### Which database?
+
+The website uses the `parknova_db` database from `Website/database.sql` (see `Website/db.php`).
+
+The [`ParkNova-MariaDB`](ParkNova-MariaDB) folder holds a separate database named `parknova`. It is the newer, 3NF-normalized design built from the diagrams in [`EER Schema`](EER%20Schema). Its tables differ from `parknova_db`, and **the website does not use it yet**. You can install both side by side without conflict. To set up `parknova`, see [`ParkNova-MariaDB/README.md`](ParkNova-MariaDB/README.md).
 
 ### Notes for Teacher:
 
