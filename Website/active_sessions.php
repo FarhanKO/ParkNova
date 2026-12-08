@@ -1,6 +1,6 @@
 <?php
 session_start();
-if (!isset($_SESSION['user'])) {
+if (!isset($_SESSION['user']) || $_SESSION['role'] != 'admin') {
     header('Location: index.php');
     exit();
 }
@@ -10,25 +10,30 @@ require 'db.php';
 if (isset($_GET['checkout'])) {
     $session_id = $_GET['checkout'];
     
-    // Fetch session and slot
-    $stmt = $pdo->prepare("SELECT * FROM sessions WHERE id = ?");
+    // Fetch the open session and its slot
+    $stmt = $pdo->prepare("
+        SELECT se.session_id, se.license_plate, ss.slot_id
+        FROM Session se
+        JOIN Session_Slot ss ON ss.session_id = se.session_id
+        WHERE se.session_id = ? AND se.exit_time IS NULL
+    ");
     $stmt->execute([$session_id]);
     $session = $stmt->fetch();
     
     if ($session) {
         $pdo->beginTransaction();
         try {
-            // 1. Update Session
-            $stmt = $pdo->prepare("UPDATE sessions SET end_time = CURRENT_TIMESTAMP, status = 'completed' WHERE id = ?");
+            // 1. Close Session (duration in minutes)
+            $stmt = $pdo->prepare("UPDATE Session SET exit_time = NOW(), duration = TIMESTAMPDIFF(MINUTE, entry_time, NOW()) WHERE session_id = ?");
             $stmt->execute([$session_id]);
             
-            // 2. Clear Slot
-            $stmt = $pdo->prepare("UPDATE slots SET status = 'available' WHERE id = ?");
+            // 2. Free the Slot
+            $stmt = $pdo->prepare("UPDATE Slot SET occupancy = 0 WHERE slot_id = ?");
             $stmt->execute([$session['slot_id']]);
 
             // 3. Log
-            $stmt = $pdo->prepare("INSERT INTO activity_log (user_id, action, details) VALUES (?, 'Checkout', ?)");
-            $stmt->execute([$_SESSION['user_id'], "Plate: {$session['vehicle_plate']}, Slot ID: {$session['slot_id']}"]);
+            $stmt = $pdo->prepare("INSERT INTO SYS_ACT_Log (user_id, actions) VALUES (?, ?)");
+            $stmt->execute([$_SESSION['user_id'], "Checkout: vehicle {$session['license_plate']} left slot S{$session['slot_id']}"]);
             
             $pdo->commit();
             header('Location: active_sessions.php?msg=Session Completed'); exit;
@@ -40,12 +45,13 @@ if (isset($_GET['checkout'])) {
 
 // Fetch Active Sessions
 $sessions = $pdo->query("
-    SELECT s.*, u.username, sl.slot_code 
-    FROM sessions s 
-    JOIN users u ON s.user_id = u.id 
-    JOIN slots sl ON s.slot_id = sl.id 
-    WHERE s.status = 'active'
-    ORDER BY s.start_time DESC
+    SELECT se.session_id, se.license_plate, se.entry_time, ss.slot_id, u.username
+    FROM Session se
+    JOIN Session_Slot ss ON ss.session_id = se.session_id
+    JOIN Vehicles v ON v.license_plate = se.license_plate
+    LEFT JOIN User u ON u.user_id = v.user_id
+    WHERE se.exit_time IS NULL
+    ORDER BY se.entry_time DESC
 ")->fetchAll();
 ?>
 <!DOCTYPE html>
@@ -80,12 +86,12 @@ $sessions = $pdo->query("
                 <tbody>
                     <?php foreach($sessions as $session): ?>
                     <tr class="border-b hover:bg-blue-50 transition">
-                        <td class="p-4"><span class="bg-blue-600 text-white px-2 py-1 rounded font-bold"><?php echo $session['slot_code']; ?></span></td>
-                        <td class="p-4 font-bold text-gray-800"><?php echo htmlspecialchars($session['vehicle_plate']); ?></td>
-                        <td class="p-4 text-sm"><?php echo htmlspecialchars($session['username']); ?></td>
-                        <td class="p-4 text-sm"><?php echo $session['start_time']; ?></td>
+                        <td class="p-4"><span class="bg-blue-600 text-white px-2 py-1 rounded font-bold">S<?php echo (int)$session['slot_id']; ?></span></td>
+                        <td class="p-4 font-bold text-gray-800"><?php echo htmlspecialchars($session['license_plate']); ?></td>
+                        <td class="p-4 text-sm"><?php echo htmlspecialchars($session['username'] ?? '-'); ?></td>
+                        <td class="p-4 text-sm"><?php echo $session['entry_time']; ?></td>
                         <td class="p-4 text-center">
-                            <a href="?checkout=<?php echo $session['id']; ?>" class="bg-red-500 text-white px-4 py-1 rounded text-xs font-bold hover:bg-red-600 transition" onclick="return confirm('End this parking session?')">Checkout</a>
+                            <a href="?checkout=<?php echo (int)$session['session_id']; ?>" class="bg-red-500 text-white px-4 py-1 rounded text-xs font-bold hover:bg-red-600 transition" onclick="return confirm('End this parking session?')">Checkout</a>
                         </td>
                     </tr>
                     <?php endforeach; ?>

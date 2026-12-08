@@ -43,15 +43,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         <form method="POST">
             <div class="mb-4">
                 <label class="block text-sm font-bold mb-2">Full Name</label>
-                <input type="text" name="full_name" value="<?php echo htmlspecialchars($user['full_name']); ?>" required class="w-full border p-2 rounded">
+                <input type="text" name="full_name" value="<?php echo htmlspecialchars($user['full_name'] ?? ''); ?>" required class="w-full border p-2 rounded">
             </div>
             <div class="mb-4">
                 <label class="block text-sm font-bold mb-2">Email</label>
-                <input type="email" name="email" value="<?php echo htmlspecialchars($user['email']); ?>" class="w-full border p-2 rounded">
+                <input type="email" name="email" value="<?php echo htmlspecialchars($user['email'] ?? ''); ?>" class="w-full border p-2 rounded">
             </div>
             <div class="mb-4">
                 <label class="block text-sm font-bold mb-2">Phone</label>
-                <input type="text" name="phone" value="<?php echo htmlspecialchars($user['phone']); ?>" class="w-full border p-2 rounded">
+                <input type="text" name="phone" value="<?php echo htmlspecialchars($user['phone'] ?? ''); ?>" class="w-full border p-2 rounded">
             </div>
             <div class="mb-4">
                 <label class="block text-sm font-bold mb-2">Role</label>

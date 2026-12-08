@@ -43,6 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 <head>
     <meta charset="UTF-8">
     <title>My Profile - Smart Parking</title>
+    <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
             darkMode: 'class',
@@ -114,19 +115,19 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 <form method="POST" class="space-y-6">
                     <div>
                         <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">Full Name</label>
-                        <input type="text" name="full_name" value="<?php echo htmlspecialchars($user['full_name']); ?>" 
+                        <input type="text" name="full_name" value="<?php echo htmlspecialchars($user['full_name'] ?? ''); ?>" 
                                class="w-full p-4 bg-gray-50 dark:bg-gray-900 border-2 border-transparent focus:border-indigo-500 dark:text-white rounded-2xl focus:outline-none transition-all shadow-inner">
                     </div>
                     
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div>
                             <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">Email Address</label>
-                            <input type="email" name="email" value="<?php echo htmlspecialchars($user['email']); ?>" 
+                            <input type="email" name="email" value="<?php echo htmlspecialchars($user['email'] ?? ''); ?>" 
                                    class="w-full p-4 bg-gray-50 dark:bg-gray-900 border-2 border-transparent focus:border-indigo-500 dark:text-white rounded-2xl focus:outline-none transition-all shadow-inner">
                         </div>
                         <div>
                             <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">Phone Number</label>
-                            <input type="text" name="phone" value="<?php echo htmlspecialchars($user['phone']); ?>" 
+                            <input type="text" name="phone" value="<?php echo htmlspecialchars($user['phone'] ?? ''); ?>" 
                                    class="w-full p-4 bg-gray-50 dark:bg-gray-900 border-2 border-transparent focus:border-indigo-500 dark:text-white rounded-2xl focus:outline-none transition-all shadow-inner">
                         </div>
                     </div>

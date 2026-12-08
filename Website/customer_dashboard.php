@@ -6,8 +6,14 @@ if (!isset($_SESSION['user'])) {
 }
 require 'db.php';
 
-// Fetch available slots
-$stmt = $pdo->query("SELECT * FROM slots WHERE status = 'available'");
+// Fetch available (unoccupied) slots
+$stmt = $pdo->query("
+    SELECT s.slot_id, s.slot_type, s.floor_level, p.zone_name
+    FROM Slot s
+    LEFT JOIN Parking_Area p ON p.zone_id = s.zone_id
+    WHERE s.occupancy = 0
+    ORDER BY p.zone_name, s.floor_level, s.slot_id
+");
 $available_slots = $stmt->fetchAll();
 ?>
 <!DOCTYPE html>
@@ -15,6 +21,7 @@ $available_slots = $stmt->fetchAll();
 <head>
     <meta charset="UTF-8">
     <title>Customer Dashboard - Smart Parking</title>
+    <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
             darkMode: 'class',
@@ -49,7 +56,7 @@ $available_slots = $stmt->fetchAll();
                 <svg id="theme-btn-dark" class="w-6 h-6 hidden dark:block" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364l-.707.707M6.343 17.657l-.707.707m12.728 0l-.707-.707M6.343 6.343l-.707-.707m12.728 12.728L5.123 5.123z"></path></svg>
                 <svg id="theme-btn-light" class="w-6 h-6 block dark:hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
             </button>
-            <span class="hidden md:inline font-medium">Hello, <?php echo htmlspecialchars($_SESSION['username']); ?></span>
+            <span class="hidden md:inline font-medium">Hello, <?php echo htmlspecialchars($_SESSION['user']); ?></span>
             <a href="profile.php" class="bg-white/20 hover:bg-white/30 backdrop-blur-md px-4 py-1.5 rounded-full text-sm font-bold transition-all transform hover:scale-105">Profile</a>
             <a href="logout.php" class="bg-red-500 hover:bg-red-600 px-4 py-1.5 rounded-full text-sm font-bold shadow-lg transition-all transform hover:scale-105">Logout</a>
         </div>
@@ -68,10 +75,10 @@ $available_slots = $stmt->fetchAll();
             <?php foreach($available_slots as $slot): ?>
                 <div class="group bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-lg border-b-4 border-indigo-500 hover:border-pink-500 transition-all transform hover:-translate-y-2 hover:rotate-1">
                     <div class="w-16 h-16 bg-indigo-100 dark:bg-indigo-900/50 rounded-2xl flex items-center justify-center mx-auto mb-4 group-hover:scale-110 transition-transform">
-                        <span class="text-2xl font-black text-indigo-600 dark:text-indigo-400"><?php echo $slot['slot_code']; ?></span>
+                        <span class="text-2xl font-black text-indigo-600 dark:text-indigo-400">S<?php echo (int)$slot['slot_id']; ?></span>
                     </div>
-                    <p class="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-4"><?php echo $slot['type']; ?></p>
-                    <a href="booking.php?slot_id=<?php echo $slot['id']; ?>" class="block w-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-bold py-3 rounded-2xl shadow-lg hover:shadow-indigo-500/50 transition-all text-sm">Book Now</a>
+                    <p class="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-4"><?php echo htmlspecialchars($slot['slot_type'] . ' · ' . ($slot['zone_name'] ?? 'No zone') . ' · Floor ' . ($slot['floor_level'] ?? '-')); ?></p>
+                    <a href="booking.php?slot_id=<?php echo (int)$slot['slot_id']; ?>" class="block w-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-bold py-3 rounded-2xl shadow-lg hover:shadow-indigo-500/50 transition-all text-sm">Book Now</a>
                 </div>
             <?php endforeach; ?>
             

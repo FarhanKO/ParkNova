@@ -9,36 +9,73 @@ require 'db.php';
 $slot_id = $_GET['slot_id'] ?? null;
 if (!$slot_id) { header('Location: customer_dashboard.php'); exit; }
 
-// Fetch slot details
-$stmt = $pdo->prepare("SELECT * FROM slots WHERE id = ? AND status = 'available'");
+// Fetch slot details (only if it is free)
+$stmt = $pdo->prepare("
+    SELECT s.slot_id, s.slot_type, s.floor_level, p.zone_name
+    FROM Slot s
+    LEFT JOIN Parking_Area p ON p.zone_id = s.zone_id
+    WHERE s.slot_id = ? AND s.occupancy = 0
+");
 $stmt->execute([$slot_id]);
 $slot = $stmt->fetch();
 
 if (!$slot) { header('Location: customer_dashboard.php?err=Slot Unavailable'); exit; }
 
+$error = '';
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    $plate = $_POST['vehicle_plate'];
-    
-    // Start transaction
-    $pdo->beginTransaction();
-    try {
-        // 1. Create Session
-        $stmt = $pdo->prepare("INSERT INTO sessions (user_id, slot_id, vehicle_plate) VALUES (?, ?, ?)");
-        $stmt->execute([$_SESSION['user_id'], $slot_id, $plate]);
-        
-        // 2. Update Slot Status
-        $stmt = $pdo->prepare("UPDATE slots SET status = 'occupied' WHERE id = ?");
-        $stmt->execute([$slot_id]);
+    $plate = strtoupper(trim($_POST['vehicle_plate'] ?? ''));
 
-        // 3. Log
-        $stmt = $pdo->prepare("INSERT INTO activity_log (user_id, action, details) VALUES (?, 'Booked Slot', ?)");
-        $stmt->execute([$_SESSION['user_id'], "Slot: {$slot['slot_code']}, Plate: $plate"]);
-        
-        $pdo->commit();
-        header('Location: customer_dashboard.php?msg=Parking Started'); exit;
-    } catch (Exception $e) {
-        $pdo->rollBack();
-        $error = "Booking failed. Please try again.";
+    if ($plate === '' || strlen($plate) > 20) {
+        $error = "Enter a plate number of up to 20 characters.";
+    } else {
+        $pdo->beginTransaction();
+        try {
+            // 1. The plate must be a vehicle of this user; register it on first use
+            $stmt = $pdo->prepare("SELECT user_id FROM Vehicles WHERE license_plate = ?");
+            $stmt->execute([$plate]);
+            $vehicle = $stmt->fetch();
+            if ($vehicle && (int)$vehicle['user_id'] !== (int)$_SESSION['user_id']) {
+                throw new RuntimeException("This plate is registered to another account.");
+            }
+            if (!$vehicle) {
+                $stmt = $pdo->prepare("INSERT INTO Vehicles (license_plate, user_id, reg_status) VALUES (?, ?, 'Registered')");
+                $stmt->execute([$plate, $_SESSION['user_id']]);
+            }
+
+            // 2. A vehicle can only be parked in one slot at a time
+            $stmt = $pdo->prepare("SELECT 1 FROM Session WHERE license_plate = ? AND exit_time IS NULL");
+            $stmt->execute([$plate]);
+            if ($stmt->fetch()) {
+                throw new RuntimeException("This vehicle is already parked.");
+            }
+
+            // 3. Take the slot (fails if someone else booked it a moment ago)
+            $stmt = $pdo->prepare("UPDATE Slot SET occupancy = 1 WHERE slot_id = ? AND occupancy = 0");
+            $stmt->execute([$slot_id]);
+            if ($stmt->rowCount() !== 1) {
+                throw new RuntimeException("This slot was just taken. Please pick another one.");
+            }
+
+            // 4. Create the parking session and link it to the slot
+            $stmt = $pdo->prepare("INSERT INTO Session (license_plate, entry_time) VALUES (?, NOW())");
+            $stmt->execute([$plate]);
+            $session_id = $pdo->lastInsertId();
+            $stmt = $pdo->prepare("INSERT INTO Session_Slot (session_id, slot_id) VALUES (?, ?)");
+            $stmt->execute([$session_id, $slot_id]);
+
+            // 5. Log
+            $stmt = $pdo->prepare("INSERT INTO SYS_ACT_Log (user_id, actions) VALUES (?, ?)");
+            $stmt->execute([$_SESSION['user_id'], "Booked slot S{$slot['slot_id']} for vehicle $plate"]);
+
+            $pdo->commit();
+            header('Location: customer_dashboard.php?msg=Parking Started'); exit;
+        } catch (RuntimeException $e) {
+            $pdo->rollBack();
+            $error = $e->getMessage();
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            $error = "Booking failed. Please try again.";
+        }
     }
 }
 ?>
@@ -47,6 +84,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 <head>
     <meta charset="UTF-8">
     <title>Book Parking - Smart Parking</title>
+    <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
             darkMode: 'class',
@@ -84,12 +122,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             <h2 class="text-3xl font-black text-gray-800 dark:text-white tracking-tight leading-tight">Confirm Parking</h2>
             <div class="mt-4 p-4 bg-indigo-50 dark:bg-indigo-900/30 rounded-2xl border border-indigo-100 dark:border-indigo-800">
                 <p class="text-sm text-gray-600 dark:text-gray-400 font-medium">
-                    Booking Slot: <span class="font-black text-indigo-600 dark:text-indigo-400 text-lg uppercase"><?php echo $slot['slot_code']; ?></span>
+                    Booking Slot: <span class="font-black text-indigo-600 dark:text-indigo-400 text-lg uppercase">S<?php echo (int)$slot['slot_id']; ?></span>
                 </p>
-                <p class="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mt-1"><?php echo ucfirst($slot['type']); ?> AREA</p>
+                <p class="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mt-1"><?php echo htmlspecialchars($slot['slot_type'] . ' · ' . ($slot['zone_name'] ?? 'No zone') . ' · Floor ' . ($slot['floor_level'] ?? '-')); ?></p>
             </div>
         </div>
         
+        <?php if ($error): ?>
+            <p class="mb-6 p-4 rounded-2xl bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 text-sm font-bold"><?php echo htmlspecialchars($error); ?></p>
+        <?php endif; ?>
+
         <form method="POST" class="space-y-6">
             <div>
                 <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-3 ml-1">Vehicle Plate Number</label>

@@ -4,7 +4,7 @@ require 'db.php';
 echo "<h1>Login Debug Info</h1>";
 
 // Check if admin user exists
-$stmt = $pdo->prepare("SELECT id, username, role, password FROM users WHERE username = 'admin'");
+$stmt = $pdo->prepare("SELECT user_id AS id, username, user_type AS role, password FROM User WHERE username = 'admin'");
 $stmt->execute();
 $user = $stmt->fetch();
 
@@ -14,7 +14,7 @@ if ($user) {
     echo "ID: " . $user['id'] . "\n";
     echo "Username: " . $user['username'] . "\n";
     echo "Role: " . $user['role'] . "\n";
-    echo "Role type check (== 'admin'): " . ($user['role'] == 'admin' ? 'TRUE ✓' : 'FALSE ✗') . "\n";
+    echo "Role type check (== 'admin'): " . (strtolower($user['role']) == 'admin' ? 'TRUE ✓' : 'FALSE ✗') . "\n";
     echo "Password Hash: " . $user['password'] . "\n";
     
     // Test password verification
@@ -28,7 +28,7 @@ if ($user) {
 
 // List all users
 echo "<h2>All Users in Database:</h2>";
-$stmt = $pdo->query("SELECT id, username, role FROM users");
+$stmt = $pdo->query("SELECT user_id AS id, username, user_type AS role FROM User");
 $users = $stmt->fetchAll();
 
 echo "<table border='1' cellpadding='10'>";
