@@ -8,7 +8,7 @@ CSE370 project: a parking management system with a MariaDB/MySQL database, desig
 |---|---|
 | [`EER Schema/`](EER%20Schema) | The database design: the EER diagram, the mapped schema diagram, and the project and normalization write-ups (`.docx`). |
 | [`ParkNova-MariaDB/`](ParkNova-MariaDB) | The database built from that design, with SQL scripts and a one-click setup for XAMPP. |
-| [`Website/`](Website) | The web application (PHP pages). |
+| [`Website/`](Website) | The web application (PHP pages). It uses the `parknova` database from `ParkNova-MariaDB/`. |
 | [`README_XAMPP.md`](README_XAMPP.md) | How to run the website on XAMPP. |
 
 ## EER Schema

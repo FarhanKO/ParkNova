@@ -1,31 +1,31 @@
 <?php
-session_start();
-if (!isset($_SESSION['user']) || $_SESSION['role'] != 'admin') {
-    header('Location: index.php');
-    exit();
-}
+require 'auth.php';
+require_login('admin');
 require 'db.php';
 
 $msg = '';
-    if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    $username = $_POST['username'];
-    $fullname = $_POST['full_name'];
-    $email = $_POST['email'];
-    $phone = $_POST['phone'];
-    $role = $_POST['role'];
-    $password = password_hash($_POST['password'], PASSWORD_DEFAULT);
+if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    $mobile = trim($_POST['mobile'] ?? '');
+    $role = ($_POST['role'] ?? '') === 'Admin' ? 'Admin' : 'Customer';
+    $password = $_POST['password'] ?? '';
 
-    try {
-        $stmt = $pdo->prepare("INSERT INTO User (username, password, full_name, email, phone, user_type) VALUES (?, ?, ?, ?, ?, ?)");
-        $stmt->execute([$username, $password, $fullname, $email, $phone, $role]);
-        
-        // Log
-        $stmt = $pdo->prepare("INSERT INTO SYS_ACT_Log (user_id, actions) VALUES (?, ?)");
-        $stmt->execute([$_SESSION['user_id'], "Created User: $username, Role: $role"]);
-
-        header('Location: admin_dashboard.php?msg=User Added'); exit;
-    } catch (Exception $e) {
-        $msg = "Database Error: " . $e->getMessage();
+    if (!valid_mobile($mobile)) {
+        $msg = "Enter a valid mobile number (digits only).";
+    } elseif (strlen($password) < 6) {
+        $msg = "The password must be at least 6 characters.";
+    } elseif (mobile_taken($pdo, $mobile)) {
+        $msg = "This mobile number already belongs to another user.";
+    } else {
+        try {
+            $pdo->beginTransaction();
+            $id = create_user($pdo, $role, $password, $mobile);
+            log_action($pdo, $_SESSION['user_id'], "Created user #$id, Role: $role");
+            $pdo->commit();
+            header('Location: admin_dashboard.php?msg=' . urlencode("User #$id added")); exit;
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            $msg = "Database Error: " . $e->getMessage();
+        }
     }
 }
 ?>
@@ -39,33 +39,21 @@ $msg = '';
 <body class="bg-gray-100 p-10">
     <div class="max-w-lg mx-auto bg-white p-8 rounded shadow">
         <h2 class="text-xl font-bold mb-6">Create New User</h2>
-        <?php if($msg): ?><p class="text-red-500 mb-4"><?php echo $msg; ?></p><?php endif; ?>
+        <?php if($msg): ?><p class="text-red-500 mb-4"><?php echo htmlspecialchars($msg); ?></p><?php endif; ?>
         <form method="POST">
             <div class="mb-4">
-                <label class="block text-sm font-bold mb-2">Username</label>
-                <input type="text" name="username" required class="w-full border p-2 rounded">
-            </div>
-            <div class="mb-4">
-                <label class="block text-sm font-bold mb-2">Full Name</label>
-                <input type="text" name="full_name" required class="w-full border p-2 rounded">
-            </div>
-            <div class="mb-4">
-                <label class="block text-sm font-bold mb-2">Email</label>
-                <input type="email" name="email" class="w-full border p-2 rounded">
-            </div>
-            <div class="mb-4">
-                <label class="block text-sm font-bold mb-2">Phone</label>
-                <input type="text" name="phone" class="w-full border p-2 rounded">
+                <label class="block text-sm font-bold mb-2">Mobile Number</label>
+                <input type="text" name="mobile" required class="w-full border p-2 rounded">
+                <p class="text-xs text-gray-500 mt-1">The User ID is assigned automatically. The user can sign in with either.</p>
             </div>
             <div class="mb-4">
                 <label class="block text-sm font-bold mb-2">Password</label>
-                <input type="password" name="password" required class="w-full border p-2 rounded">
+                <input type="password" name="password" required minlength="6" class="w-full border p-2 rounded">
             </div>
             <div class="mb-4">
                 <label class="block text-sm font-bold mb-2">Role</label>
                 <select name="role" class="w-full border p-2 rounded">
                 <option value="Customer">Customer</option>
-                <option value="Staff">Staff</option>
                 <option value="Admin">Admin</option>
                 </select>
             </div>

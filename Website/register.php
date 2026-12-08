@@ -1,20 +1,30 @@
 <?php
+require 'auth.php';
 require 'db.php';
 
 $msg = '';
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    $username = $_POST['username'];
-    $fullname = $_POST['full_name'];
-    $email = $_POST['email'];
-    $phone = $_POST['phone'];
-    $password = password_hash($_POST['password'], PASSWORD_DEFAULT);
+    $mobile = trim($_POST['mobile'] ?? '');
+    $password = $_POST['password'] ?? '';
 
-    try {
-        $stmt = $pdo->prepare("INSERT INTO User (username, password, user_type, full_name, email, phone) VALUES (?, ?, 'Customer', ?, ?, ?)");
-        $stmt->execute([$username, $password, $fullname, $email, $phone]);
-        header('Location: index.php?msg=Registration Successful'); exit;
-    } catch (Exception $e) {
-        $msg = "Registration Error: " . $e->getMessage();
+    if (!valid_mobile($mobile)) {
+        $msg = "Enter a valid mobile number (digits only).";
+    } elseif (strlen($password) < 6) {
+        $msg = "The password must be at least 6 characters.";
+    } elseif (mobile_taken($pdo, $mobile)) {
+        $msg = "This mobile number is already registered.";
+    } else {
+        try {
+            $pdo->beginTransaction();
+            $id = create_user($pdo, 'Customer', $password, $mobile);
+            log_action($pdo, $id, 'Customer registered');
+            $pdo->commit();
+            header('Location: index.php?msg=' . urlencode("Registration successful. Your User ID is $id. You can also sign in with your mobile number."));
+            exit;
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            $msg = "Registration failed. Please try again.";
+        }
     }
 }
 ?>
@@ -63,31 +73,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         </div>
 
         <?php if($msg): ?>
-            <div class="bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 p-4 rounded-xl mb-4 text-sm font-bold border border-red-200 dark:border-red-800"><?php echo $msg; ?></div>
+            <div class="bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 p-4 rounded-xl mb-4 text-sm font-bold border border-red-200 dark:border-red-800"><?php echo htmlspecialchars($msg); ?></div>
         <?php endif; ?>
 
         <form method="POST" class="space-y-4">
             <div>
-                <label class="block text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-1 ml-1">Username</label>
-                <input type="text" name="username" required class="w-full bg-gray-50 dark:bg-gray-900 dark:text-white border-2 border-transparent focus:border-indigo-500 p-3 rounded-2xl focus:outline-none transition-all shadow-inner font-bold">
-            </div>
-            <div>
-                <label class="block text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-1 ml-1">Full Name</label>
-                <input type="text" name="full_name" required class="w-full bg-gray-50 dark:bg-gray-900 dark:text-white border-2 border-transparent focus:border-indigo-500 p-3 rounded-2xl focus:outline-none transition-all shadow-inner font-bold">
-            </div>
-            <div class="grid grid-cols-2 gap-4">
-                <div>
-                    <label class="block text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-1 ml-1">Email</label>
-                    <input type="email" name="email" class="w-full bg-gray-50 dark:bg-gray-900 dark:text-white border-2 border-transparent focus:border-indigo-500 p-3 rounded-2xl focus:outline-none transition-all shadow-inner font-bold">
-                </div>
-                <div>
-                    <label class="block text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-1 ml-1">Phone</label>
-                    <input type="text" name="phone" class="w-full bg-gray-50 dark:bg-gray-900 dark:text-white border-2 border-transparent focus:border-indigo-500 p-3 rounded-2xl focus:outline-none transition-all shadow-inner font-bold">
-                </div>
+                <label class="block text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-1 ml-1">Mobile Number</label>
+                <input type="text" name="mobile" required placeholder="e.g. 01711000000" class="w-full bg-gray-50 dark:bg-gray-900 dark:text-white border-2 border-transparent focus:border-indigo-500 p-3 rounded-2xl focus:outline-none transition-all shadow-inner font-bold">
             </div>
             <div>
                 <label class="block text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-1 ml-1">Password</label>
-                <input type="password" name="password" required class="w-full bg-gray-50 dark:bg-gray-900 dark:text-white border-2 border-transparent focus:border-indigo-500 p-3 rounded-2xl focus:outline-none transition-all shadow-inner font-bold">
+                <input type="password" name="password" required minlength="6" class="w-full bg-gray-50 dark:bg-gray-900 dark:text-white border-2 border-transparent focus:border-indigo-500 p-3 rounded-2xl focus:outline-none transition-all shadow-inner font-bold">
             </div>
             
             <div class="pt-4">

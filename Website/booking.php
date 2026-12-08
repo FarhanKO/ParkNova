@@ -1,25 +1,29 @@
 <?php
-session_start();
-if (!isset($_SESSION['user'])) {
-    header('Location: index.php');
-    exit();
-}
+require 'auth.php';
+require_login('customer');
 require 'db.php';
 
-$slot_id = $_GET['slot_id'] ?? null;
-if (!$slot_id) { header('Location: customer_dashboard.php'); exit; }
+$zone_id = $_GET['zone_id'] ?? '';
+$slot_id = $_GET['slot_id'] ?? '';
+if ($zone_id === '' || $slot_id === '') { header('Location: customer_dashboard.php'); exit; }
 
 // Fetch slot details (only if it is free)
 $stmt = $pdo->prepare("
-    SELECT s.slot_id, s.slot_type, s.floor_level, p.zone_name
-    FROM Slot s
-    LEFT JOIN Parking_Area p ON p.zone_id = s.zone_id
-    WHERE s.slot_id = ? AND s.occupancy = 0
+    SELECT s.zone_id, s.slot_id, s.slot_type, s.floor_level, s.cat_id, p.zone_name, c.cat_type
+    FROM parking_slot s
+    JOIN parking_area p ON p.zone_id = s.zone_id
+    JOIN vehicle_category c ON c.cat_id = s.cat_id
+    WHERE s.zone_id = ? AND s.slot_id = ? AND s.occupancy = 'Free'
 ");
-$stmt->execute([$slot_id]);
+$stmt->execute([$zone_id, $slot_id]);
 $slot = $stmt->fetch();
 
 if (!$slot) { header('Location: customer_dashboard.php?err=Slot Unavailable'); exit; }
+
+// The customer's own vehicles, offered as suggestions in the plate field
+$stmt = $pdo->prepare("SELECT license_plate FROM vehicles WHERE user_id = ? ORDER BY license_plate");
+$stmt->execute([$_SESSION['user_id']]);
+$my_plates = $stmt->fetchAll(PDO::FETCH_COLUMN);
 
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
@@ -30,51 +34,53 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     } else {
         $pdo->beginTransaction();
         try {
-            // 1. The plate must be a vehicle of this user; register it on first use
-            $stmt = $pdo->prepare("SELECT user_id FROM Vehicles WHERE license_plate = ?");
+            // 1. The plate must be a vehicle of this customer; register it on first use
+            $stmt = $pdo->prepare("SELECT user_id, cat_id FROM vehicles WHERE license_plate = ?");
             $stmt->execute([$plate]);
             $vehicle = $stmt->fetch();
             if ($vehicle && (int)$vehicle['user_id'] !== (int)$_SESSION['user_id']) {
                 throw new RuntimeException("This plate is registered to another account.");
             }
+            // 2. Vehicle Category --Catalog--> Parking Slot: the slot must suit the vehicle's category
+            if ($vehicle && $vehicle['cat_id'] !== null && (int)$vehicle['cat_id'] !== (int)$slot['cat_id']) {
+                throw new RuntimeException("This slot is for the {$slot['cat_type']} category, which does not match this vehicle.");
+            }
             if (!$vehicle) {
-                $stmt = $pdo->prepare("INSERT INTO Vehicles (license_plate, user_id, reg_status) VALUES (?, ?, 'Registered')");
-                $stmt->execute([$plate, $_SESSION['user_id']]);
+                $stmt = $pdo->prepare("INSERT INTO vehicles (license_plate, user_id, cat_id) VALUES (?, ?, ?)");
+                $stmt->execute([$plate, $_SESSION['user_id'], $slot['cat_id']]);
             }
 
-            // 2. A vehicle can only be parked in one slot at a time
-            $stmt = $pdo->prepare("SELECT 1 FROM Session WHERE license_plate = ? AND exit_time IS NULL");
-            $stmt->execute([$plate]);
-            if ($stmt->fetch()) {
-                throw new RuntimeException("This vehicle is already parked.");
-            }
-
-            // 3. Take the slot (fails if someone else booked it a moment ago)
-            $stmt = $pdo->prepare("UPDATE Slot SET occupancy = 1 WHERE slot_id = ? AND occupancy = 0");
-            $stmt->execute([$slot_id]);
+            // 3. Assign the vehicle to the slot. The database refuses a blacklisted (Blocked) vehicle
+            //    and a vehicle that is already in another slot (license_plate is UNIQUE).
+            $stmt = $pdo->prepare("
+                UPDATE parking_slot
+                SET license_plate = ?, occupancy = 'Occupied', entry_time = NOW(), exit_time = NULL
+                WHERE zone_id = ? AND slot_id = ? AND occupancy = 'Free'
+            ");
+            $stmt->execute([$plate, $slot['zone_id'], $slot['slot_id']]);
             if ($stmt->rowCount() !== 1) {
                 throw new RuntimeException("This slot was just taken. Please pick another one.");
             }
 
-            // 4. Create the parking session and link it to the slot
-            $stmt = $pdo->prepare("INSERT INTO Session (license_plate, entry_time) VALUES (?, NOW())");
-            $stmt->execute([$plate]);
-            $session_id = $pdo->lastInsertId();
-            $stmt = $pdo->prepare("INSERT INTO Session_Slot (session_id, slot_id) VALUES (?, ?)");
-            $stmt->execute([$session_id, $slot_id]);
-
-            // 5. Log
-            $stmt = $pdo->prepare("INSERT INTO SYS_ACT_Log (user_id, actions) VALUES (?, ?)");
-            $stmt->execute([$_SESSION['user_id'], "Booked slot S{$slot['slot_id']} for vehicle $plate"]);
+            // 4. Log
+            log_action($pdo, $_SESSION['user_id'], "Vehicle $plate assigned to slot {$slot['slot_id']}");
 
             $pdo->commit();
             header('Location: customer_dashboard.php?msg=Parking Started'); exit;
         } catch (RuntimeException $e) {
             $pdo->rollBack();
             $error = $e->getMessage();
-        } catch (Exception $e) {
+        } catch (PDOException $e) {
             $pdo->rollBack();
-            $error = "Booking failed. Please try again.";
+            if ($e->getCode() === '45000') {
+                // Blacklist trigger: record the attempt as an anomaly
+                $error = "Entry denied: this vehicle is blacklisted.";
+                log_action($pdo, $_SESSION['user_id'], "Entry attempt by blacklisted vehicle $plate", true);
+            } elseif ($e->getCode() === '23000') {
+                $error = "This vehicle is already parked.";
+            } else {
+                $error = "Booking failed. Please try again.";
+            }
         }
     }
 }
@@ -122,9 +128,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             <h2 class="text-3xl font-black text-gray-800 dark:text-white tracking-tight leading-tight">Confirm Parking</h2>
             <div class="mt-4 p-4 bg-indigo-50 dark:bg-indigo-900/30 rounded-2xl border border-indigo-100 dark:border-indigo-800">
                 <p class="text-sm text-gray-600 dark:text-gray-400 font-medium">
-                    Booking Slot: <span class="font-black text-indigo-600 dark:text-indigo-400 text-lg uppercase">S<?php echo (int)$slot['slot_id']; ?></span>
+                    Booking Slot: <span class="font-black text-indigo-600 dark:text-indigo-400 text-lg uppercase"><?php echo htmlspecialchars($slot['slot_id']); ?></span>
                 </p>
-                <p class="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mt-1"><?php echo htmlspecialchars($slot['slot_type'] . ' · ' . ($slot['zone_name'] ?? 'No zone') . ' · Floor ' . ($slot['floor_level'] ?? '-')); ?></p>
+                <p class="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mt-1"><?php echo htmlspecialchars($slot['zone_name'] . ' · Floor ' . $slot['floor_level'] . ' · ' . $slot['slot_type'] . ' · ' . $slot['cat_type']); ?></p>
             </div>
         </div>
         
@@ -135,8 +141,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         <form method="POST" class="space-y-6">
             <div>
                 <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-3 ml-1">Vehicle Plate Number</label>
-                <input type="text" name="vehicle_plate" placeholder="e.g. ABC-1234" required 
+                <input type="text" name="vehicle_plate" list="my-plates" placeholder="e.g. DHA-GA-11-1111" required 
                        class="w-full bg-gray-50 dark:bg-gray-900 dark:text-white border-2 border-transparent focus:border-indigo-500 p-4 rounded-2xl focus:outline-none transition-all shadow-inner text-lg font-bold tracking-wider placeholder:text-gray-300 dark:placeholder:text-gray-700">
+                <datalist id="my-plates">
+                    <?php foreach($my_plates as $p): ?><option value="<?php echo htmlspecialchars($p); ?>"><?php endforeach; ?>
+                </datalist>
+                <p class="text-[10px] text-gray-400 dark:text-gray-500 mt-2 ml-1">Pick one of your vehicles, or type a new plate to add it.</p>
             </div>
             
             <div class="flex flex-col gap-3 pt-2">

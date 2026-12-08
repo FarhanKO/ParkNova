@@ -1,32 +1,31 @@
 <?php
+// Creates a first admin and customer when the parknova database has no admin yet
+// (for example after running the schema without the sample data).
+// The sample data (02_parknova_sample_data.sql) already has users 1-6, so this then does nothing.
+require 'auth.php';
 require 'db.php';
+header('Content-Type: text/plain; charset=utf-8');
 
-// Default credentials for testing
+if ($pdo->query("SELECT COUNT(*) FROM admin")->fetchColumn() > 0) {
+    echo "An admin already exists, so no users were created.\n";
+    echo "Sample data logins: User ID 1 / admin123 (Admin), User ID 3 / rahim123 (Customer).\n";
+    exit;
+}
+
 $users = [
-    ['username' => 'admin', 'password' => 'admin', 'full_name' => 'Admin User', 'role' => 'Admin'],
-    ['username' => 'manager', 'password' => 'manager', 'full_name' => 'Manager User', 'role' => 'Manager'],
-    ['username' => 'staff', 'password' => 'staff', 'full_name' => 'Staff User', 'role' => 'Staff'],
-    ['username' => 'cust', 'password' => 'cust', 'full_name' => 'Customer User', 'role' => 'Customer'],
+    ['role' => 'Admin',    'mobile' => '01700000001', 'password' => 'admin123'],
+    ['role' => 'Customer', 'mobile' => '01700000002', 'password' => 'cust1234'],
 ];
 
-try {
-    foreach ($users as $user) {
-        // Check if user already exists
-        $stmt = $pdo->prepare("SELECT user_id FROM User WHERE username = ?");
-        $stmt->execute([$user['username']]);
-        
-        if ($stmt->fetch()) {
-            echo "User '{$user['username']}' already exists. Skipping...\n";
-        } else {
-            // Insert new user with hashed password
-            $hashed_password = password_hash($user['password'], PASSWORD_BCRYPT);
-            $stmt = $pdo->prepare("INSERT INTO User (username, password, full_name, user_type) VALUES (?, ?, ?, ?)");
-            $stmt->execute([$user['username'], $hashed_password, $user['full_name'], $user['role']]);
-            echo "✓ User '{$user['username']}' created successfully (password: {$user['password']})\n";
-        }
+$pdo->beginTransaction();
+foreach ($users as $u) {
+    if (mobile_taken($pdo, $u['mobile'])) {
+        echo "Mobile {$u['mobile']} is already in use. Skipping...\n";
+        continue;
     }
-    echo "\nAll users have been set up!\n";
-} catch (Exception $e) {
-    echo "Error: " . $e->getMessage() . "\n";
+    $id = create_user($pdo, $u['role'], $u['password'], $u['mobile']);
+    echo "✓ {$u['role']} created: User ID $id or mobile {$u['mobile']}, password {$u['password']}\n";
 }
+$pdo->commit();
+echo "\nAll users have been set up!\n";
 ?>

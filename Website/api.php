@@ -1,7 +1,7 @@
 <?php
 /**
- * ParkNova Comprehensive API Endpoint
- * Demonstrates full integration with all 13 database tables for faculty review.
+ * ParkNova JSON API
+ * Works with all 18 tables of the `parknova` database and its 4 views for derived attributes.
  */
 
 header("Access-Control-Allow-Origin: *");
@@ -9,162 +9,137 @@ header("Content-Type: application/json; charset=UTF-8");
 header("Access-Control-Allow-Methods: POST, GET");
 header("Access-Control-Allow-Headers: Content-Type, Access-Control-Allow-Headers, Authorization, X-Requested-With");
 
-$host = "localhost";
-$db_name = "parknova_db";
-$username = "root";
-$password = ""; // Default XAMPP password
+require 'db.php';
+$conn = $pdo;
 
-try {
-    $conn = new PDO("mysql:host=" . $host . ";dbname=" . $db_name, $username, $password);
-    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch(PDOException $exception) {
-    echo json_encode(["error" => "Database Connection error: " . $exception->getMessage()]);
-    exit;
-}
+$tables = ['user', 'admin', 'customer', 'mobile', 'vehicle_category', 'vehicles', 'parking_area',
+           'parking_slot', 'payment', 'suggest', 'additional_fee', 'blacklist', 'cause',
+           'violations', 'includes', 'listed', 'review', 'sys_act_log'];
+$views  = ['v_slot_duration', 'v_payment_final_fee', 'v_vehicle_scores', 'v_user_activity'];
 
 $action = isset($_GET['action']) ? $_GET['action'] : (isset($_POST['action']) ? $_POST['action'] : '');
 
 try {
     switch($action) {
         case 'get_all_data':
-            // 1. Fetch from Independent Tables
-            $users = $conn->query("SELECT * FROM User")->fetchAll(PDO::FETCH_ASSOC);
-            $categories = $conn->query("SELECT * FROM Vehicle_Category")->fetchAll(PDO::FETCH_ASSOC);
-            $areas = $conn->query("SELECT * FROM Parking_Area")->fetchAll(PDO::FETCH_ASSOC);
-
-            // 2. Fetch from 1st Level Dependencies
-            $slots = $conn->query("SELECT * FROM Slot")->fetchAll(PDO::FETCH_ASSOC);
-            $vehicles = $conn->query("SELECT * FROM Vehicles")->fetchAll(PDO::FETCH_ASSOC);
-            $slot_catalogs = $conn->query("SELECT * FROM Slot_Catalog")->fetchAll(PDO::FETCH_ASSOC);
-
-            // 3. Fetch from 2nd Level Dependencies
-            $sessions = $conn->query("SELECT * FROM Session")->fetchAll(PDO::FETCH_ASSOC);
-            $session_slots = $conn->query("SELECT * FROM Session_Slot")->fetchAll(PDO::FETCH_ASSOC);
-
-            // 4. Fetch from 3rd Level Dependencies (Logs, Billing, Auditing)
-            $payments = $conn->query("SELECT * FROM Payment")->fetchAll(PDO::FETCH_ASSOC);
-            $violations = $conn->query("SELECT * FROM Violations")->fetchAll(PDO::FETCH_ASSOC);
-            $blacklists = $conn->query("SELECT * FROM Blacklist")->fetchAll(PDO::FETCH_ASSOC);
-            $reviews = $conn->query("SELECT * FROM Review")->fetchAll(PDO::FETCH_ASSOC);
-            $logs = $conn->query("SELECT * FROM SYS_ACT_Log")->fetchAll(PDO::FETCH_ASSOC);
+            $data = [];
+            foreach ($tables as $t) {
+                $rows = $conn->query("SELECT * FROM `$t`")->fetchAll(PDO::FETCH_ASSOC);
+                if ($t === 'user') {
+                    // never send password hashes
+                    foreach ($rows as &$r) { unset($r['password']); }
+                    unset($r);
+                }
+                $data[$t] = $rows;
+            }
+            foreach ($views as $v) {
+                $data[$v] = $conn->query("SELECT * FROM `$v`")->fetchAll(PDO::FETCH_ASSOC);
+            }
 
             echo json_encode([
                 "success" => true,
-                "message" => "Successfully fetched data from all 13 tables.",
-                "data" => [
-                    "User" => $users,
-                    "Vehicle_Category" => $categories,
-                    "Parking_Area" => $areas,
-                    "Slot" => $slots,
-                    "Vehicles" => $vehicles,
-                    "Slot_Catalog" => $slot_catalogs,
-                    "Session" => $sessions,
-                    "Session_Slot" => $session_slots,
-                    "Payment" => $payments,
-                    "Violations" => $violations,
-                    "Blacklist" => $blacklists,
-                    "Review" => $reviews,
-                    "SYS_ACT_Log" => $logs
-                ]
+                "message" => "Successfully fetched data from all 18 tables and 4 views.",
+                "data" => $data
             ]);
             break;
 
         case 'simulate_parking_flow':
-            // This endpoint simulates a complete vehicle lifecycle, touching EVERY single table
+            // Simulates a complete vehicle lifecycle, touching every table
             $conn->beginTransaction();
+            $n = rand(1000, 9999);
 
-            // --- INDEPENDENT TABLES ---
-            // 1. User
-            $conn->exec("INSERT IGNORE INTO User (password, username, user_type, activity_frequency) VALUES ('hashed_pwd', 'demo_user', 'Customer', 1.5)");
-            $userId = $conn->lastInsertId() ?: 1; // Fallback if already exists
+            // 1-4. User, Customer (subclass), Mobile (multivalued) and an Admin to manage the area
+            $conn->prepare("INSERT INTO `user` (password, user_type) VALUES (?, 'Customer')")->execute([password_hash("demo$n", PASSWORD_DEFAULT)]);
+            $userId = (int)$conn->lastInsertId();
+            $conn->prepare("INSERT INTO customer (user_id) VALUES (?)")->execute([$userId]);
+            $conn->prepare("INSERT INTO mobile (user_id, mobile_no) VALUES (?, ?)")->execute([$userId, "0190000$n"]);
+            $adminId = $conn->query("SELECT user_id FROM admin ORDER BY user_id LIMIT 1")->fetchColumn();
+            if (!$adminId) {
+                $conn->prepare("INSERT INTO `user` (password, user_type) VALUES (?, 'Admin')")->execute([password_hash("admin$n", PASSWORD_DEFAULT)]);
+                $adminId = (int)$conn->lastInsertId();
+                $conn->prepare("INSERT INTO admin (user_id) VALUES (?)")->execute([$adminId]);
+            }
 
-            // 2. Vehicle_Category
-            $conn->exec("INSERT IGNORE INTO Vehicle_Category (cat_type) VALUES ('SUV')");
-            $catId = $conn->lastInsertId() ?: 1;
+            // 5. Vehicle_Category
+            $conn->exec("INSERT IGNORE INTO vehicle_category (cat_type) VALUES ('SUV')");
+            $catId = $conn->query("SELECT cat_id FROM vehicle_category WHERE cat_type = 'SUV'")->fetchColumn();
 
-            // 3. Parking_Area
-            $conn->exec("INSERT IGNORE INTO Parking_Area (zone_name, capacity) VALUES ('Premium Zone A', 100)");
-            $zoneId = $conn->lastInsertId() ?: 1;
+            // 6. Parking_Area (managed by an admin)
+            $zoneId = "Z$n";
+            $conn->prepare("INSERT INTO parking_area (zone_id, zone_name, capacity, admin_id) VALUES (?, 'Premium Zone', 10, ?)")->execute([$zoneId, $adminId]);
 
-            // --- 1ST LEVEL DEPENDENCIES ---
-            // 4. Slot
-            $conn->exec("INSERT IGNORE INTO Slot (zone_id, floor_level, occupancy, slot_type, available_predict) VALUES ($zoneId, 1, 1, 'VIP', 92.5)");
-            $slotId = $conn->lastInsertId() ?: 1;
+            // 7. Vehicles (owned by the customer)
+            $licensePlate = "XYZ-$n";
+            $conn->prepare("INSERT INTO vehicles (license_plate, vehicle_type, user_id, cat_id) VALUES (?, 'VIP', ?, ?)")->execute([$licensePlate, $userId, $catId]);
 
-            // 5. Slot_Catalog (M:N Mapping)
-            $conn->exec("INSERT IGNORE INTO Slot_Catalog (slot_id, cat_id) VALUES ($slotId, $catId)");
+            // 8. Parking_Slot: the vehicle parks, then leaves
+            $conn->prepare("INSERT INTO parking_slot (zone_id, slot_id, floor_level, occupancy, slot_type, entry_time, cat_id, license_plate) VALUES (?, 'S-01', 1, 'Occupied', 'VIP', NOW() - INTERVAL 2 HOUR, ?, ?)")->execute([$zoneId, $catId, $licensePlate]);
+            $conn->prepare("UPDATE parking_slot SET exit_time = NOW(), occupancy = 'Free', license_plate = NULL WHERE zone_id = ? AND slot_id = 'S-01'")->execute([$zoneId]);
 
-            // 6. Vehicles
-            $licensePlate = "XYZ-" . rand(1000, 9999);
-            $conn->exec("INSERT INTO Vehicles (license_plate, user_id, cat_id, reg_status, vehicle_type, risk_score) VALUES ('$licensePlate', $userId, $catId, 'Registered', 'Standard', 12.5)");
+            // 9-11. Payment for the slot, with a Suggestion and an Additional Fee (multivalued)
+            $conn->prepare("INSERT INTO payment (base_rate, demand_multiply, v_type_multiply, peak_hour_charge, loyalty_discount, vat, zone_id, slot_id) VALUES (100, 1.2, 1.5, 20, 0, 15, ?, 'S-01')")->execute([$zoneId]);
+            $slipId = (int)$conn->lastInsertId();
+            $conn->prepare("INSERT INTO suggest (slip_id, suggestions) VALUES (?, 'Try parking during off-peak hours to save 15%')")->execute([$slipId]);
+            $conn->prepare("INSERT INTO additional_fee (slip_id, extra_fee) VALUES (?, 25)")->execute([$slipId]);
 
-            // --- 2ND LEVEL DEPENDENCIES ---
-            // 7. Session
-            $conn->exec("INSERT INTO Session (license_plate, entry_time) VALUES ('$licensePlate', NOW())");
-            $sessionId = $conn->lastInsertId();
+            // 12-13. Violations, charged on the payment slip (Includes)
+            $conn->prepare("INSERT INTO violations (violation_type, license_plate) VALUES ('Speeding', ?)")->execute([$licensePlate]);
+            $violationId = (int)$conn->lastInsertId();
+            $conn->prepare("INSERT INTO includes (violation_id, slip_id) VALUES (?, ?)")->execute([$violationId, $slipId]);
 
-            // 8. Session_Slot (M:N Mapping)
-            $conn->exec("INSERT INTO Session_Slot (session_id, slot_id) VALUES ($sessionId, $slotId)");
+            // 14-16. Blacklist with its Cause, and the violation Listed on it (the trigger blocks the vehicle)
+            $conn->exec("INSERT INTO blacklist (date_added) VALUES (CURRENT_DATE)");
+            $blacklistId = (int)$conn->lastInsertId();
+            $conn->prepare("INSERT INTO cause (blacklist_id, reason) VALUES (?, 'Reckless driving inside the parking area')")->execute([$blacklistId]);
+            $conn->prepare("INSERT INTO listed (violation_id, blacklist_id) VALUES (?, ?)")->execute([$violationId, $blacklistId]);
 
-            // --- 3RD LEVEL DEPENDENCIES ---
-            // 9. Payment
-            $baseRate = 15.00;
-            $predictedCost = 18.50;
-            $stmt = $conn->prepare("INSERT INTO Payment (session_id, base_rate, predicted_cost, final_fee, suggestions) VALUES (?, ?, ?, ?, ?)");
-            $stmt->execute([$sessionId, $baseRate, $predictedCost, 20.00, 'Try parking during off-peak hours to save 15%']);
-            $slipId = $conn->lastInsertId();
+            // 17. Review
+            $conn->prepare("INSERT INTO review (`text`, rating_score, user_id) VALUES ('Great spot, but I was flagged for speeding!', 3, ?)")->execute([$userId]);
 
-            // 10. Violations (Customer sped in the parking lot)
-            $stmt = $conn->prepare("INSERT INTO Violations (vehicleNumber, slip_id, violation_type, distance_score) VALUES (?, ?, ?, ?)");
-            $stmt->execute([$licensePlate, $slipId, 'Speeding Limit Exceeded', 85.4]);
-            $violationId = $conn->lastInsertId();
+            // 18. SYS_ACT_Log
+            $conn->prepare("INSERT INTO sys_act_log (actions, anomaly_flag, user_id) VALUES (?, TRUE, ?)")->execute(["Simulated parking flow for vehicle $licensePlate", $userId]);
 
-            // 11. Blacklist (Adding to blacklist due to violation)
-            $stmt = $conn->prepare("INSERT INTO Blacklist (violation_id, date_added, reason) VALUES (?, NOW(), ?)");
-            $stmt->execute([$violationId, 'Reckless driving inside Premium Zone A']);
-
-            // 12. Review
-            $stmt = $conn->prepare("INSERT INTO Review (user_id, text, submit_date, sentiment_score, fake_flag, rating_score) VALUES (?, ?, NOW(), ?, ?, ?)");
-            $stmt->execute([$userId, 'Great spot but the AI flagged me for speeding!', 0.45, 0, 3]);
-
-            // 13. SYS_ACT_Log
-            $stmt = $conn->prepare("INSERT INTO SYS_ACT_Log (user_id, actions, anomaly_flag, timestamp) VALUES (?, ?, ?, NOW())");
-            $stmt->execute([$userId, 'System processed complete AI parking simulation for vehicle ' . $licensePlate, 1]);
+            $status = $conn->prepare("SELECT access_status FROM vehicles WHERE license_plate = ?");
+            $status->execute([$licensePlate]);
+            $fee = $conn->prepare("SELECT final_fee FROM v_payment_final_fee WHERE slip_id = ?");
+            $fee->execute([$slipId]);
 
             $conn->commit();
 
             echo json_encode([
-                "success" => true, 
-                "message" => "Simulated end-to-step flow successfully.",
-                "details" => "Interacted sequentially with all 13 AI architecture tables."
+                "success" => true,
+                "message" => "Simulated end-to-end flow successfully.",
+                "details" => "Wrote to all 18 tables. Vehicle $licensePlate is now " . $status->fetchColumn() . "; its final fee is " . $fee->fetchColumn() . "."
             ]);
             break;
 
         case 'get_dashboard_stats':
-            // Complex JOIN query across multiple levels to show off to faculty
+            // Currently parked vehicles: JOIN across several tables and views
             $query = "
-                SELECT 
-                    v.license_plate,
-                    u.user_type,
+                SELECT
+                    d.license_plate,
+                    d.zone_id,
+                    d.slot_id,
                     c.cat_type,
-                    s.entry_time,
-                    p.final_fee,
-                    p.predicted_cost,
-                    p.suggestions
-                FROM Session s
-                JOIN Vehicles v ON s.license_plate = v.license_plate
-                JOIN User u ON v.user_id = u.user_id
-                JOIN Vehicle_Category c ON v.cat_id = c.cat_id
-                LEFT JOIN Payment p ON s.session_id = p.session_id
-                ORDER BY s.entry_time DESC LIMIT 10
+                    d.entry_time,
+                    d.exit_time,
+                    d.duration_minutes,
+                    sc.penalty_score,
+                    sc.risk_score
+                FROM v_slot_duration d
+                LEFT JOIN vehicles v ON v.license_plate = d.license_plate
+                LEFT JOIN vehicle_category c ON c.cat_id = v.cat_id
+                LEFT JOIN v_vehicle_scores sc ON sc.license_plate = d.license_plate
+                WHERE d.license_plate IS NOT NULL
+                ORDER BY d.entry_time DESC LIMIT 10
             ";
             $stats = $conn->query($query)->fetchAll(PDO::FETCH_ASSOC);
-            
+
             echo json_encode(["success" => true, "data" => $stats]);
             break;
 
         default:
-            echo json_encode(["error" => "Invalid or missing 'action' parameter. Use ?action=get_all_data or ?action=simulate_parking_flow"]);
+            echo json_encode(["error" => "Invalid or missing 'action' parameter. Use ?action=get_all_data, ?action=get_dashboard_stats or ?action=simulate_parking_flow"]);
     }
 } catch(Exception $e) {
     if($conn->inTransaction()) { $conn->rollBack(); }

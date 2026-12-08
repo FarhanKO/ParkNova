@@ -1,6 +1,7 @@
 <?php
+// Connects to the `parknova` database (created by ParkNova-MariaDB/01_parknova_schema.sql).
 $host = 'localhost';
-$db   = 'parknova_db';
+$db   = 'parknova';
 $user = 'root';
 $pass = ''; // Default XAMPP password is empty
 $charset = 'utf8mb4';

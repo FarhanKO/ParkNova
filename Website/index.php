@@ -1,31 +1,27 @@
 <?php
-session_start();
+require 'auth.php';
 require 'db.php';
 
 $error = '';
+$notice = $_GET['msg'] ?? '';
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    $username = $_POST['username'];
-    $password = $_POST['password'];
+    $login = $_POST['login'] ?? '';
+    $password = $_POST['password'] ?? '';
 
-    $stmt = $pdo->prepare("SELECT user_id as id, username, user_type as role, password FROM User WHERE username = ?");
-    $stmt->execute([$username]);
-    $user = $stmt->fetch();
+    $user = find_user($pdo, $login);
 
-    if ($user && (password_verify($password, $user['password']) || $password === $user['password'])) {
-        $_SESSION['user'] = $username;
-        $_SESSION['user_id'] = $user['id'];
-        $_SESSION['role'] = strtolower($user['role']);
-        
-        if (strtolower($user['role']) == 'admin') {
-            header('Location: admin_dashboard.php');
-            exit();
-        } else {
-            header('Location: customer_dashboard.php');
-            exit();
-        }
+    if ($user && check_password($password, $user['password'])) {
+        session_regenerate_id(true);
+        $_SESSION['user_id'] = (int)$user['user_id'];
+        $_SESSION['role'] = strtolower($user['user_type']);
+        $_SESSION['user'] = user_label($user['user_type'], $user['user_id']);
+        log_action($pdo, $user['user_id'], $user['user_type'] . ' login');
+
+        header('Location: ' . ($_SESSION['role'] == 'admin' ? 'admin_dashboard.php' : 'customer_dashboard.php'));
+        exit();
     } else {
-        $error = 'Invalid username or password';
+        $error = 'Invalid User ID, mobile number or password';
     }
 }
 ?>
@@ -73,14 +69,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             <p class="text-gray-400 dark:text-gray-500 font-bold uppercase text-[10px] tracking-widest mt-2">Smart Parking Management</p>
         </div>
         
+        <?php if($notice): ?>
+            <div class="bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 p-4 rounded-xl mb-6 text-sm font-bold border border-green-200 dark:border-green-800"><?php echo htmlspecialchars($notice); ?></div>
+        <?php endif; ?>
+
         <?php if($error): ?>
             <div class="bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 p-4 rounded-xl mb-6 text-sm font-bold border border-red-200 dark:border-red-800 animate-shake"><?php echo $error; ?></div>
         <?php endif; ?>
 
         <form method="POST" class="space-y-6">
             <div>
-                <label class="block text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">Username</label>
-                <input type="text" name="username" required class="w-full bg-gray-50 dark:bg-gray-900 dark:text-white border-2 border-transparent focus:border-indigo-500 p-4 rounded-2xl focus:outline-none transition-all shadow-inner font-bold">
+                <label class="block text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">User ID or Mobile Number</label>
+                <input type="text" name="login" required class="w-full bg-gray-50 dark:bg-gray-900 dark:text-white border-2 border-transparent focus:border-indigo-500 p-4 rounded-2xl focus:outline-none transition-all shadow-inner font-bold">
             </div>
             <div>
                 <label class="block text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">Password</label>
@@ -99,7 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 Don't have an account? <a href="register.php" class="text-indigo-600 dark:text-indigo-400 hover:underline">Sign Up</a>
             </p>
             <div class="h-px w-10 bg-gray-200 dark:bg-gray-700 mt-2"></div>
-            <p class="text-[10px] font-black text-gray-300 dark:text-gray-600 uppercase tracking-tighter">Admin: admin / admin123</p>
+            <p class="text-[10px] font-black text-gray-300 dark:text-gray-600 uppercase tracking-tighter">Demo admin: User ID 1 / admin123</p>
         </div>
     </div>
 

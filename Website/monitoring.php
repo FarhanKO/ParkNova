@@ -1,24 +1,26 @@
 <?php
-session_start();
-if (!isset($_SESSION['user']) || $_SESSION['role'] != 'admin') {
-    header('Location: index.php');
-    exit();
-}
+require 'auth.php';
+require_login('admin');
 require 'db.php';
 
-// Fetch Team Members (Staff and Admin)
-$team_stmt = $pdo->prepare("SELECT user_id as id, username, full_name, user_type as role, status FROM User WHERE user_type IN ('Admin', 'Staff', 'Manager') ORDER BY user_type ASC, username ASC");
-$team_stmt->execute();
-$team = $team_stmt->fetchAll();
+// Fetch the team: every Admin, with the parking areas they manage
+$team = $pdo->query("
+    SELECT a.user_id,
+           (SELECT GROUP_CONCAT(mobile_no SEPARATOR ', ') FROM mobile m WHERE m.user_id = a.user_id) AS mobiles,
+           (SELECT GROUP_CONCAT(zone_name ORDER BY zone_name SEPARATOR ', ') FROM parking_area p WHERE p.admin_id = a.user_id) AS zones
+    FROM admin a
+    ORDER BY a.user_id
+")->fetchAll();
 
-// Fetch Logs
+// Fetch Logs (newest first). The schema has no timestamp, so the Log ID gives the order.
 $logs = $pdo->query("
-    SELECT l.*, l.actions as action, l.timestamp as created_at, u.username, u.user_type as role 
-    FROM SYS_ACT_Log l 
-    JOIN User u ON l.user_id = u.user_id 
-    ORDER BY l.timestamp DESC 
+    SELECT l.log_id, l.actions, l.anomaly_flag, u.user_id, u.user_type
+    FROM sys_act_log l
+    JOIN `user` u ON l.user_id = u.user_id
+    ORDER BY l.log_id DESC
     LIMIT 50
 ")->fetchAll();
+$anomalies = $pdo->query("SELECT COUNT(*) FROM sys_act_log WHERE anomaly_flag = 1")->fetchColumn();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -37,24 +39,19 @@ $logs = $pdo->query("
         <!-- Team Status Section -->
         <div class="bg-white rounded-lg shadow overflow-hidden">
             <div class="p-4 border-b bg-gray-50">
-                <h2 class="text-lg font-bold text-gray-800">Staff & Team Status</h2>
-                <p class="text-sm text-gray-500">Overview of the currently registered team members.</p>
+                <h2 class="text-lg font-bold text-gray-800">Admin Team</h2>
+                <p class="text-sm text-gray-500">The admins and the parking areas they manage.</p>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 p-4">
                 <?php foreach($team as $member): ?>
                     <div class="border rounded-xl p-4 flex items-center gap-4 bg-gray-50">
                         <div class="w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 font-bold">
-                            <?php echo strtoupper(substr($member['username'], 0, 1)); ?>
+                            #<?php echo (int)$member['user_id']; ?>
                         </div>
                         <div class="flex-1 min-w-0">
-                            <h3 class="font-bold text-gray-900 truncate"><?php echo htmlspecialchars($member['full_name'] ?: $member['username']); ?></h3>
-                            <div class="flex items-center gap-2">
-                                <span class="text-[10px] uppercase font-black px-1.5 py-0.5 rounded <?php echo $member['role'] == 'admin' ? 'bg-red-100 text-red-600' : 'bg-blue-100 text-blue-600'; ?>">
-                                    <?php echo $member['role']; ?>
-                                </span>
-                                <span class="w-2 h-2 rounded-full <?php echo $member['status'] == 'active' ? 'bg-green-500' : 'bg-gray-400'; ?>"></span>
-                                <span class="text-[10px] text-gray-500 font-bold uppercase"><?php echo $member['status']; ?></span>
-                            </div>
+                            <h3 class="font-bold text-gray-900 truncate">Admin #<?php echo (int)$member['user_id']; ?></h3>
+                            <p class="text-xs text-gray-500 truncate"><?php echo htmlspecialchars($member['mobiles'] ?? '-'); ?></p>
+                            <p class="text-xs text-gray-500 truncate">Manages: <?php echo htmlspecialchars($member['zones'] ?? 'no zones'); ?></p>
                         </div>
                     </div>
                 <?php endforeach; ?>
@@ -63,25 +60,29 @@ $logs = $pdo->query("
 
         <!-- Activity Logs Section -->
         <div class="bg-white rounded-lg shadow overflow-hidden">
-            <div class="p-4 border-b bg-gray-50">
-                <h2 class="text-lg font-bold text-gray-800">Global Activity Logs</h2>
-                <p class="text-sm text-gray-500">Real-time monitoring of user actions.</p>
+            <div class="p-4 border-b bg-gray-50 flex justify-between items-center">
+                <div>
+                    <h2 class="text-lg font-bold text-gray-800">Global Activity Logs</h2>
+                    <p class="text-sm text-gray-500">The 50 most recent user actions.</p>
+                </div>
+                <span class="text-sm font-bold px-3 py-1 rounded <?php echo $anomalies ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'; ?>"><?php echo (int)$anomalies; ?> anomalies flagged</span>
             </div>
-            
+
             <div class="divide-y max-h-[500px] overflow-y-auto">
                 <?php foreach($logs as $log): ?>
-                <div class="p-4 hover:bg-gray-50 flex items-start gap-4">
+                <div class="p-4 flex items-start gap-4 <?php echo $log['anomaly_flag'] ? 'bg-red-50' : 'hover:bg-gray-50'; ?>">
                     <div class="mt-1">
-                        <span class="bg-gray-100 text-gray-600 text-[10px] uppercase font-bold px-1.5 py-0.5 rounded"><?php echo $log['role']; ?></span>
+                        <span class="bg-gray-100 text-gray-600 text-[10px] uppercase font-bold px-1.5 py-0.5 rounded"><?php echo htmlspecialchars($log['user_type']); ?></span>
                     </div>
                     <div class="flex-1">
                         <p class="text-sm">
-                            <span class="font-bold text-gray-900"><?php echo htmlspecialchars($log['username']); ?></span> 
-                            <span class="text-gray-600"><?php echo htmlspecialchars($log['action']); ?></span>
+                            <span class="font-bold text-gray-900">#<?php echo (int)$log['user_id']; ?></span>
+                            <span class="text-gray-600"><?php echo htmlspecialchars($log['actions']); ?></span>
+                            <?php if($log['anomaly_flag']): ?><span class="ml-2 text-[10px] uppercase font-black text-red-600">Anomaly</span><?php endif; ?>
                         </p>
                     </div>
                     <div class="text-xs text-gray-400 whitespace-nowrap">
-                        <?php echo date('M d, H:i', strtotime($log['created_at'])); ?>
+                        Log <?php echo (int)$log['log_id']; ?>
                     </div>
                 </div>
                 <?php endforeach; ?>

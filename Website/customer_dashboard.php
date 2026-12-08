@@ -1,20 +1,28 @@
 <?php
-session_start();
-if (!isset($_SESSION['user'])) {
-    header('Location: index.php');
-    exit();
-}
+require 'auth.php';
+require_login('customer');
 require 'db.php';
 
-// Fetch available (unoccupied) slots
-$stmt = $pdo->query("
-    SELECT s.slot_id, s.slot_type, s.floor_level, p.zone_name
-    FROM Slot s
-    LEFT JOIN Parking_Area p ON p.zone_id = s.zone_id
-    WHERE s.occupancy = 0
-    ORDER BY p.zone_name, s.floor_level, s.slot_id
+// Fetch available (free) slots
+$available_slots = $pdo->query("
+    SELECT s.zone_id, s.slot_id, s.slot_type, s.floor_level, p.zone_name, c.cat_type
+    FROM parking_slot s
+    JOIN parking_area p ON p.zone_id = s.zone_id
+    JOIN vehicle_category c ON c.cat_id = s.cat_id
+    WHERE s.occupancy = 'Free'
+    ORDER BY s.zone_id, s.floor_level, s.slot_id
+")->fetchAll();
+
+// This customer's vehicles that are parked right now (with the derived duration)
+$stmt = $pdo->prepare("
+    SELECT d.license_plate, d.zone_id, d.slot_id, d.entry_time, d.duration_minutes
+    FROM v_slot_duration d
+    JOIN vehicles v ON v.license_plate = d.license_plate
+    WHERE v.user_id = ? AND d.exit_time IS NULL
+    ORDER BY d.entry_time
 ");
-$available_slots = $stmt->fetchAll();
+$stmt->execute([$_SESSION['user_id']]);
+$parked = $stmt->fetchAll();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -71,14 +79,29 @@ $available_slots = $stmt->fetchAll();
             </div>
         </div>
         
+        <?php if (isset($_GET['msg']) || isset($_GET['err'])): ?>
+            <p class="mb-6 p-4 rounded-2xl font-bold text-sm <?php echo isset($_GET['err']) ? 'bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-400' : 'bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-400'; ?>"><?php echo htmlspecialchars($_GET['err'] ?? $_GET['msg']); ?></p>
+        <?php endif; ?>
+
+        <?php if ($parked): ?>
+        <div class="mb-8 bg-white dark:bg-gray-800 rounded-3xl shadow-lg p-6">
+            <h3 class="text-sm font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-4">My Parked Vehicles</h3>
+            <?php foreach($parked as $p): ?>
+                <p class="dark:text-white"><span class="font-black tracking-wider"><?php echo htmlspecialchars($p['license_plate']); ?></span>
+                   in slot <span class="font-bold text-indigo-600 dark:text-indigo-400"><?php echo htmlspecialchars($p['slot_id']); ?></span>
+                   since <?php echo htmlspecialchars($p['entry_time']); ?> (<?php echo (int)$p['duration_minutes']; ?> min)</p>
+            <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
+
         <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">
             <?php foreach($available_slots as $slot): ?>
                 <div class="group bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-lg border-b-4 border-indigo-500 hover:border-pink-500 transition-all transform hover:-translate-y-2 hover:rotate-1">
                     <div class="w-16 h-16 bg-indigo-100 dark:bg-indigo-900/50 rounded-2xl flex items-center justify-center mx-auto mb-4 group-hover:scale-110 transition-transform">
-                        <span class="text-2xl font-black text-indigo-600 dark:text-indigo-400">S<?php echo (int)$slot['slot_id']; ?></span>
+                        <span class="text-lg font-black text-indigo-600 dark:text-indigo-400"><?php echo htmlspecialchars($slot['slot_id']); ?></span>
                     </div>
-                    <p class="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-4"><?php echo htmlspecialchars($slot['slot_type'] . ' · ' . ($slot['zone_name'] ?? 'No zone') . ' · Floor ' . ($slot['floor_level'] ?? '-')); ?></p>
-                    <a href="booking.php?slot_id=<?php echo (int)$slot['slot_id']; ?>" class="block w-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-bold py-3 rounded-2xl shadow-lg hover:shadow-indigo-500/50 transition-all text-sm">Book Now</a>
+                    <p class="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-4"><?php echo htmlspecialchars($slot['zone_name'] . ' · Floor ' . $slot['floor_level']); ?><br><?php echo htmlspecialchars($slot['slot_type'] . ' · ' . $slot['cat_type']); ?></p>
+                    <a href="booking.php?zone_id=<?php echo urlencode($slot['zone_id']); ?>&slot_id=<?php echo urlencode($slot['slot_id']); ?>" class="block w-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-bold py-3 rounded-2xl shadow-lg hover:shadow-indigo-500/50 transition-all text-sm">Book Now</a>
                 </div>
             <?php endforeach; ?>
             

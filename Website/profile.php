@@ -1,41 +1,32 @@
 <?php
-session_start();
-if (!isset($_SESSION['user'])) {
-    header('Location: index.php');
-    exit();
-}
+require 'auth.php';
+require_login();
 require 'db.php';
 
 $user_id = $_SESSION['user_id'];
-$msg = '';
-$error = '';
 
-// Fetch current data
-$stmt = $pdo->prepare("SELECT * FROM User WHERE user_id = ?");
+[$msg, $error] = $_SERVER['REQUEST_METHOD'] == 'POST'
+    ? handle_account_post($pdo, $user_id, $user_id, $_POST)
+    : ['', ''];
+$mobiles = mobiles_of($pdo, $user_id);
+
+$stmt = $pdo->prepare("SELECT u.user_id, u.user_type, a.activity_frequency FROM `user` u JOIN v_user_activity a ON a.user_id = u.user_id WHERE u.user_id = ?");
 $stmt->execute([$user_id]);
 $user = $stmt->fetch();
 
-if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    $fullname = $_POST['full_name'];
-    $email = $_POST['email'];
-    $phone = $_POST['phone'];
-    
-    try {
-        $stmt = $pdo->prepare("UPDATE User SET full_name = ?, email = ?, phone = ? WHERE user_id = ?");
-        $stmt->execute([$fullname, $email, $phone, $user_id]);
-        
-        // Log activity
-        $log_stmt = $pdo->prepare("INSERT INTO SYS_ACT_Log (user_id, actions) VALUES (?, 'Updated profile')");
-        $log_stmt->execute([$user_id]);
-        
-        $msg = "Profile updated successfully!";
-        // Refresh local user data
-        $user['full_name'] = $fullname;
-        $user['email'] = $email;
-        $user['phone'] = $phone;
-    } catch (Exception $e) {
-        $error = "Update failed: " . $e->getMessage();
-    }
+// Customers: their vehicles with the derived penalty and risk scores
+$vehicles = [];
+if ($user['user_type'] == 'Customer') {
+    $stmt = $pdo->prepare("
+        SELECT v.license_plate, v.vehicle_type, v.access_status, c.cat_type, s.penalty_score, s.risk_score
+        FROM vehicles v
+        JOIN v_vehicle_scores s ON s.license_plate = v.license_plate
+        LEFT JOIN vehicle_category c ON c.cat_id = v.cat_id
+        WHERE v.user_id = ?
+        ORDER BY v.license_plate
+    ");
+    $stmt->execute([$user_id]);
+    $vehicles = $stmt->fetchAll();
 }
 ?>
 <!DOCTYPE html>
@@ -87,13 +78,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         <div class="bg-white dark:bg-gray-800 rounded-3xl shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-500">
             <div class="bg-gradient-to-br from-indigo-600 via-purple-600 to-pink-600 p-8 text-white relative">
                 <div class="flex items-center gap-6">
-                    <div class="w-24 h-24 rounded-2xl bg-white/20 backdrop-blur-lg flex items-center justify-center text-4xl font-black shadow-inner ring-4 ring-white/10">
-                        <?php echo strtoupper(substr($user['username'], 0, 1)); ?>
+                    <div class="w-24 h-24 rounded-2xl bg-white/20 backdrop-blur-lg flex items-center justify-center text-3xl font-black shadow-inner ring-4 ring-white/10">
+                        #<?php echo (int)$user['user_id']; ?>
                     </div>
                     <div>
-                        <h2 class="text-3xl font-black tracking-tight"><?php echo htmlspecialchars($user['username']); ?></h2>
-                        <p class="opacity-80 font-medium">Member since <?php echo date('M Y', strtotime($user['created_at'])); ?></p>
-                        <span class="inline-block mt-3 px-3 py-1 bg-yellow-400 text-indigo-900 rounded-lg text-[10px] uppercase font-black tracking-widest shadow-lg"><?php echo $user['user_type']; ?></span>
+                        <h2 class="text-3xl font-black tracking-tight"><?php echo htmlspecialchars(user_label($user['user_type'], $user['user_id'])); ?></h2>
+                        <p class="opacity-80 font-medium"><?php echo (int)$user['activity_frequency']; ?> recorded actions</p>
+                        <span class="inline-block mt-3 px-3 py-1 bg-yellow-400 text-indigo-900 rounded-lg text-[10px] uppercase font-black tracking-widest shadow-lg"><?php echo htmlspecialchars($user['user_type']); ?></span>
                     </div>
                 </div>
             </div>
@@ -102,42 +93,61 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 <?php if($msg): ?>
                     <div class="bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 p-4 rounded-2xl mb-6 flex items-center gap-3 border border-green-200 dark:border-green-800 animate-bounce">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path></svg>
-                        <span class="font-bold"><?php echo $msg; ?></span>
+                        <span class="font-bold"><?php echo htmlspecialchars($msg); ?></span>
                     </div>
                 <?php endif; ?>
 
                 <?php if($error): ?>
                     <div class="bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 p-4 rounded-2xl mb-6 border border-red-200 dark:border-red-800 font-bold">
-                        <?php echo $error; ?>
+                        <?php echo htmlspecialchars($error); ?>
                     </div>
                 <?php endif; ?>
 
-                <form method="POST" class="space-y-6">
+                <div class="space-y-8">
                     <div>
-                        <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">Full Name</label>
-                        <input type="text" name="full_name" value="<?php echo htmlspecialchars($user['full_name'] ?? ''); ?>" 
-                               class="w-full p-4 bg-gray-50 dark:bg-gray-900 border-2 border-transparent focus:border-indigo-500 dark:text-white rounded-2xl focus:outline-none transition-all shadow-inner">
-                    </div>
-                    
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <div>
-                            <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">Email Address</label>
-                            <input type="email" name="email" value="<?php echo htmlspecialchars($user['email'] ?? ''); ?>" 
-                                   class="w-full p-4 bg-gray-50 dark:bg-gray-900 border-2 border-transparent focus:border-indigo-500 dark:text-white rounded-2xl focus:outline-none transition-all shadow-inner">
-                        </div>
-                        <div>
-                            <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">Phone Number</label>
-                            <input type="text" name="phone" value="<?php echo htmlspecialchars($user['phone'] ?? ''); ?>" 
-                                   class="w-full p-4 bg-gray-50 dark:bg-gray-900 border-2 border-transparent focus:border-indigo-500 dark:text-white rounded-2xl focus:outline-none transition-all shadow-inner">
-                        </div>
+                        <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">Mobile Numbers (sign in with any of them)</label>
+                        <ul class="mb-3 divide-y dark:divide-gray-700 rounded-2xl bg-gray-50 dark:bg-gray-900 dark:text-white">
+                            <?php foreach($mobiles as $m): ?>
+                            <li class="flex justify-between items-center p-4">
+                                <span class="font-bold"><?php echo htmlspecialchars($m); ?></span>
+                                <form method="POST"><button type="submit" name="remove_mobile" value="<?php echo htmlspecialchars($m); ?>" class="text-red-500 text-xs font-bold uppercase hover:underline">Remove</button></form>
+                            </li>
+                            <?php endforeach; ?>
+                        </ul>
+                        <form method="POST" class="flex gap-3">
+                            <input type="text" name="mobile" placeholder="Add a mobile number" required class="flex-1 p-4 bg-gray-50 dark:bg-gray-900 border-2 border-transparent focus:border-indigo-500 dark:text-white rounded-2xl focus:outline-none transition-all shadow-inner">
+                            <button type="submit" name="add_mobile" class="bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white font-black px-6 rounded-2xl shadow-xl uppercase tracking-widest text-sm">Add</button>
+                        </form>
                     </div>
 
-                    <div class="pt-6">
-                        <button type="submit" class="w-full bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white font-black py-4 rounded-2xl shadow-xl hover:shadow-indigo-500/30 transition-all transform hover:scale-[1.02] active:scale-95 text-lg uppercase tracking-widest">
-                            Update Profile
-                        </button>
+                    <div>
+                        <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">Change Password</label>
+                        <form method="POST" class="flex gap-3">
+                            <input type="password" name="password" placeholder="New password" required minlength="6" class="flex-1 p-4 bg-gray-50 dark:bg-gray-900 border-2 border-transparent focus:border-indigo-500 dark:text-white rounded-2xl focus:outline-none transition-all shadow-inner">
+                            <button type="submit" name="change_password" class="bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white font-black px-6 rounded-2xl shadow-xl uppercase tracking-widest text-sm">Save</button>
+                        </form>
                     </div>
-                </form>
+
+                    <?php if($user['user_type'] == 'Customer'): ?>
+                    <div>
+                        <label class="block text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2 ml-1">My Vehicles</label>
+                        <ul class="divide-y dark:divide-gray-700 rounded-2xl bg-gray-50 dark:bg-gray-900 dark:text-white">
+                            <?php foreach($vehicles as $v): ?>
+                            <li class="p-4 flex justify-between items-center">
+                                <div>
+                                    <p class="font-black tracking-wider"><?php echo htmlspecialchars($v['license_plate']); ?></p>
+                                    <p class="text-xs text-gray-400"><?php echo htmlspecialchars(($v['cat_type'] ?? 'No category') . ' · ' . $v['vehicle_type'] . ' · Penalty ' . $v['penalty_score'] . ' · Risk ' . $v['risk_score']); ?></p>
+                                </div>
+                                <span class="text-[10px] uppercase font-black px-2 py-1 rounded <?php echo $v['access_status'] == 'Blocked' ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-700'; ?>"><?php echo htmlspecialchars($v['access_status']); ?></span>
+                            </li>
+                            <?php endforeach; ?>
+                            <?php if(empty($vehicles)): ?>
+                                <li class="p-4 text-gray-400 italic text-sm">No vehicles yet. A vehicle is added the first time you book a slot with it.</li>
+                            <?php endif; ?>
+                        </ul>
+                    </div>
+                    <?php endif; ?>
+                </div>
             </div>
         </div>
     </div>
